@@ -1,5 +1,6 @@
 use crate::model::{Network, Page};
 use anyhow::{Context, Result};
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -115,38 +116,45 @@ pub fn wifi_list(scan: bool) -> Result<Vec<Network>> {
             }
         })
         .collect();
+    let active_profiles: HashSet<String> = active_profiles
+        .lines()
+        .filter_map(|line| fields(line).into_iter().next())
+        .collect();
+    let mut saved_by_ssid: HashMap<&str, Vec<&(String, String, bool, bool)>> = HashMap::new();
+    for profile in &saved {
+        saved_by_ssid.entry(&profile.1).or_default().push(profile);
+    }
+    let adapter = std::env::var("NETDECK_WIFI_DEVICE").unwrap_or_default();
     let mut list = Vec::new();
+    let mut listed_profiles = HashSet::new();
     for line in raw.lines() {
         let f = fields(line);
         if f.len() < 8 || f[1].is_empty() {
             continue;
         }
-        let profiles: Vec<&(String, String, bool, bool)> = saved
+        let profiles = saved_by_ssid
+            .get(f[1].as_str())
+            .map_or(&[][..], Vec::as_slice);
+        for profile in profiles
             .iter()
-            .filter(|(_, ssid, _, _)| ssid == &f[1])
-            .collect();
-        let rows = if profiles.is_empty() {
-            vec![None]
-        } else {
-            profiles.into_iter().map(Some).collect()
-        };
-        for profile in rows {
+            .copied()
+            .map(Some)
+            .chain((profiles.is_empty()).then_some(None))
+        {
             let id = profile.map(|p| p.0.clone());
-            let active_profile = id.as_ref().is_some_and(|pid| {
-                active_profiles
-                    .lines()
-                    .any(|line| fields(line).first() == Some(pid))
-            });
-            let adapter = std::env::var("NETDECK_WIFI_DEVICE").unwrap_or_default();
-            let duplicate = saved.iter().filter(|(_, ssid, _, _)| ssid == &f[1]).count() > 1;
+            let active_profile = id.as_ref().is_some_and(|pid| active_profiles.contains(pid));
+            let duplicate = profiles.len() > 1;
             let display = match profile {
                 Some(profile) if duplicate => format!("{} ({})", f[1], profile.0),
                 _ => f[1].clone(),
             };
+            if let Some(id) = &id {
+                listed_profiles.insert(id.clone());
+            }
             list.push(Network {
                 name: display,
                 ssid: f[1].clone(),
-                adapter,
+                adapter: adapter.clone(),
                 address: f[2].clone(),
                 channel: f[3].clone(),
                 frequency: f[4].clone(),
@@ -160,11 +168,7 @@ pub fn wifi_list(scan: bool) -> Result<Vec<Network>> {
                 active: active_profile
                     || (f[0] == "*"
                         && (profile.is_none()
-                            || id.as_ref().is_some_and(|pid| {
-                                active_profiles
-                                    .lines()
-                                    .any(|line| fields(line).first() == Some(pid))
-                            }))),
+                            || id.as_ref().is_some_and(|pid| active_profiles.contains(pid)))),
                 saved: profile.is_some() || f[0] == "*",
                 profile: id,
                 ipv4: String::new(),
@@ -178,13 +182,11 @@ pub fn wifi_list(scan: bool) -> Result<Vec<Network>> {
         }
     }
     for (id, ssid, autoconnect, is_hotspot) in &saved {
-        if !list.iter().any(|n| n.profile.as_ref() == Some(id)) {
-            let display = if saved
-                .iter()
-                .filter(|(_, saved_ssid, _, _)| saved_ssid == ssid)
-                .count()
-                > 1
-            {
+        if !listed_profiles.contains(id) {
+            let duplicate = saved_by_ssid
+                .get(ssid.as_str())
+                .is_some_and(|profiles| profiles.len() > 1);
+            let display = if duplicate {
                 format!("{ssid} ({id})")
             } else {
                 ssid.clone()
@@ -192,7 +194,7 @@ pub fn wifi_list(scan: bool) -> Result<Vec<Network>> {
             list.push(Network {
                 name: display,
                 ssid: ssid.clone(),
-                adapter: std::env::var("NETDECK_WIFI_DEVICE").unwrap_or_default(),
+                adapter: adapter.clone(),
                 address: "Not in range".into(),
                 signal: "0".into(),
                 security: if *is_hotspot {
@@ -210,9 +212,7 @@ pub fn wifi_list(scan: bool) -> Result<Vec<Network>> {
                 battery: None,
                 trusted: false,
                 autoconnect: *autoconnect,
-                active: active_profiles
-                    .lines()
-                    .any(|line| fields(line).first() == Some(id)),
+                active: active_profiles.contains(id),
                 saved: true,
                 profile: Some(id.clone()),
             });
