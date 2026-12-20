@@ -71,6 +71,7 @@ jobs:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
         run: |
           status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --header 'User-Agent: netdeck-release-workflow (https://github.com/aditya-nv-06/netdeck)' \
             "https://crates.io/api/v1/crates/netdeck/${RELEASE_VERSION}")"
           if [[ "$status" == "200" ]]; then
             echo "published=true" >> "$GITHUB_OUTPUT"
