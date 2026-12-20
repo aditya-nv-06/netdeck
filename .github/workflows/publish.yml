@@ -59,7 +59,7 @@ jobs:
 
       - name: Check package contents
         if: steps.release.outputs.publish == 'true'
-        run: cargo package --offline
+        run: cargo package
 
       - name: Authenticate with crates.io
         if: steps.release.outputs.publish == 'true'
@@ -73,7 +73,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          output="$(cargo publish --offline 2>&1)"
+          output="$(cargo publish 2>&1)"
           result=$?
           set -e
           printf '%s\n' "$output"
