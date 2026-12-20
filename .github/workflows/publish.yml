@@ -6,11 +6,13 @@ on:
       - master
     paths:
       - Release.md
-    tags:
-      - "v*"
 
 permissions:
   contents: read
+
+concurrency:
+  group: crates-io-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   publish:
@@ -22,9 +24,14 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Run tests
+        run: cargo test --locked
 
       - name: Read release version
         id: release
@@ -45,29 +52,36 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          previous_version="$(git show HEAD^:Release.md 2>/dev/null | sed -nE 's/^version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' || true)"
+          if [[ "$version" == "$previous_version" ]]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Release version is unchanged; skipping publication."
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Check package contents
+        if: steps.release.outputs.publish == 'true'
         run: cargo package --locked
 
       - name: Authenticate with crates.io
+        if: steps.release.outputs.publish == 'true'
         uses: rust-lang/crates-io-auth-action@v1
         id: auth
 
       - name: Publish
+        if: steps.release.outputs.publish == 'true'
         run: cargo publish --locked
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 
       - name: Create GitHub Release
+        if: steps.release.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
         run: |
           tag="v${RELEASE_VERSION}"
-          if [[ "${GITHUB_REF_NAME}" == v* && "${GITHUB_REF_NAME#v}" != "$RELEASE_VERSION" ]]; then
-            echo "Tag ${GITHUB_REF_NAME} does not match Release.md version ${RELEASE_VERSION}" >&2
-            exit 1
-          fi
           gh release create "$tag" "target/package/netdeck-${RELEASE_VERSION}.crate" \
             --title "$tag" \
             --generate-notes
