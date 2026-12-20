@@ -2,6 +2,7 @@
 pub enum Page {
     Wifi,
     Bluetooth,
+    Vpn,
 }
 
 #[derive(Clone)]

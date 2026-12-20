@@ -9,10 +9,11 @@ use ratatui::{
 
 pub fn ui(frame: &mut Frame, app: &App) {
     let area = frame.area();
+    let visible_count = app.visible_indices().len();
     let root = Layout::vertical([
         Constraint::Length(3),
         Constraint::Min(8),
-        Constraint::Length(5),
+        Constraint::Length(3),
     ])
     .split(area);
     let title = Paragraph::new(Line::from(vec![
@@ -24,7 +25,7 @@ pub fn ui(frame: &mut Frame, app: &App) {
                 Style::default().fg(Color::Black).bg(Color::Cyan).bold()
             },
         ),
-        Span::raw("  Network control   "),
+        Span::raw("  Network manager   "),
         Span::styled(
             " Wi-Fi ",
             if app.page == Page::Wifi {
@@ -41,8 +42,16 @@ pub fn ui(frame: &mut Frame, app: &App) {
                 Style::default().fg(Color::Gray)
             },
         ),
+        Span::styled(
+            "  VPN ",
+            if app.page == Page::Vpn {
+                Style::default().fg(Color::Black).bg(Color::Green).bold()
+            } else {
+                Style::default().fg(Color::Gray)
+            },
+        ),
         Span::raw(format!(
-            "   [Tab] switch   Wi-Fi:{} BT:{}   Filter:{}",
+            "   Devices: {visible_count}   Tab: switch   Wi-Fi {} · Bluetooth {} · Filter {}",
             if app.wifi_radio { "on" } else { "off" },
             if app.bluetooth_radio { "on" } else { "off" },
             if app.filter.is_empty() { "off" } else { "on" }
@@ -95,7 +104,16 @@ pub fn ui(frame: &mut Frame, app: &App) {
                         Span::raw(format!("  {sig}")),
                     ]),
                     Line::from(Span::styled(
-                        format!("    {}  ·  {}", n.address, status),
+                        format!(
+                            "    {} {}  ·  {}",
+                            if app.page == Page::Wifi {
+                                "BSSID"
+                            } else {
+                                "Address"
+                            },
+                            n.address,
+                            status
+                        ),
                         Style::default().fg(Color::DarkGray),
                     )),
                 ])
@@ -116,28 +134,42 @@ pub fn ui(frame: &mut Frame, app: &App) {
         state.select(selected);
         frame.render_stateful_widget(list, area, &mut state);
     };
-    let kind = if app.page == Page::Wifi {
-        "Wi-Fi"
-    } else {
-        "Bluetooth"
+    let kind = match app.page {
+        Page::Wifi => "Wi-Fi",
+        Page::Bluetooth => "Bluetooth",
+        Page::Vpn => "VPN",
     };
-    draw_group(
-        frame,
-        left[0],
-        &format!(" Saved / connected {kind} "),
-        &saved,
-    );
-    draw_group(frame, left[1], &format!(" Nearby {kind} "), &nearby);
+    if app.page == Page::Vpn {
+        draw_group(
+            frame,
+            body[0],
+            &format!(" VPN profiles · {} ", saved.len()),
+            &saved,
+        );
+    } else {
+        draw_group(
+            frame,
+            left[0],
+            &format!(" Saved {kind} · {} ", saved.len()),
+            &saved,
+        );
+        draw_group(
+            frame,
+            left[1],
+            &format!(" Nearby {kind} · {} ", nearby.len()),
+            &nearby,
+        );
+    }
     let details = if let Some(n) = app.selected() {
         let status = if n.active {
             "Connected"
         } else {
             "Disconnected"
         };
-        let kind = if app.page == Page::Wifi {
-            "Wi-Fi"
-        } else {
-            "Bluetooth"
+        let kind = match app.page {
+            Page::Wifi => "Wi-Fi",
+            Page::Bluetooth => "Bluetooth",
+            Page::Vpn => "VPN",
         };
         let mut rows = vec![
             Line::from(Span::styled(
@@ -170,7 +202,14 @@ pub fn ui(frame: &mut Frame, app: &App) {
                 Line::from("")
             },
             Line::from(vec![
-                Span::styled("Address      ", Style::default().fg(Color::DarkGray)),
+                Span::styled(
+                    if app.page == Page::Wifi {
+                        "BSSID        "
+                    } else {
+                        "Address      "
+                    },
+                    Style::default().fg(Color::DarkGray),
+                ),
                 Span::raw(&n.address),
             ]),
             Line::from(vec![
@@ -213,7 +252,7 @@ pub fn ui(frame: &mut Frame, app: &App) {
                     Span::raw(&n.channel),
                 ]),
                 Line::from(vec![
-                    Span::styled("Rate         ", Style::default().fg(Color::DarkGray)),
+                    Span::styled("Link rate    ", Style::default().fg(Color::DarkGray)),
                     Span::raw(&n.rate),
                 ]),
                 Line::from(vec![
@@ -256,7 +295,7 @@ pub fn ui(frame: &mut Frame, app: &App) {
                     }),
                 )),
             ]);
-        } else {
+        } else if app.page == Page::Bluetooth {
             let steps = n
                 .rssi
                 .map(|r| ((r.clamp(-100, -40) + 100) * 10 / 60) as usize)
@@ -304,15 +343,30 @@ pub fn ui(frame: &mut Frame, app: &App) {
                     Style::default().fg(Color::DarkGray),
                 )),
             ]);
+        } else {
+            rows.extend([
+                Line::from(""),
+                Line::from(vec![
+                    Span::styled("Profile type ", Style::default().fg(Color::DarkGray)),
+                    Span::raw(&n.security),
+                ]),
+                Line::from("Press c to connect or d to disconnect this VPN."),
+            ]);
         }
         rows
     } else {
         vec![
             Line::from(Span::styled(
-                "No devices found",
+                match app.page {
+                    Page::Vpn => "No saved VPN profiles",
+                    _ => "No devices found",
+                },
                 Style::default().fg(Color::DarkGray),
             )),
-            Line::from("Press r to refresh."),
+            Line::from(match app.page {
+                Page::Vpn => "Press r to reload profiles.",
+                _ => "Press r to scan again.",
+            }),
         ]
     };
     frame.render_widget(
@@ -346,7 +400,7 @@ pub fn ui(frame: &mut Frame, app: &App) {
                 Line::from(""),
                 Line::from(if app.input_action == Some('s') {
                     format!("Filter: {value}▌")
-                } else if app.input_action == Some('c') || app.input_action == Some('w') {
+                } else if matches!(app.input_action, Some('c' | 'w' | 'Q')) {
                     format!("Input: {}▌", "•".repeat(value.len()))
                 } else {
                     format!("Input: {value}▌")
@@ -359,7 +413,13 @@ pub fn ui(frame: &mut Frame, app: &App) {
             ])
             .block(
                 Block::default()
-                    .title(" Secure connection ")
+                    .title(match app.input_action {
+                        Some('Q' | 'c' | 'w' | 'h' | 'P' | 'G') => " Enter password ",
+                        Some('O') => " Create hotspot ",
+                        Some('V' | 'E') => " Add VPN profile ",
+                        Some('s') => " Filter ",
+                        _ => " Enter value ",
+                    })
                     .borders(Borders::ALL)
                     .border_style(Style::default().fg(Color::Cyan)),
             ),
@@ -413,90 +473,241 @@ pub fn ui(frame: &mut Frame, app: &App) {
             popup,
         );
     }
+    if app.help_open {
+        let popup = centered(88, 23, area);
+        frame.render_widget(Clear, popup);
+        let block = Block::default()
+            .title(" Shortcut keymap ")
+            .borders(Borders::ALL);
+        let inner = block.inner(popup);
+        frame.render_widget(block, popup);
+        let columns = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
+            .split(inner);
+        let section = |title: &str| {
+            Line::from(Span::styled(
+                title.to_owned(),
+                Style::default().fg(Color::Cyan).bold(),
+            ))
+        };
+        let mut navigation = vec![
+            section("Navigation"),
+            shortcut_line("Tab", "Switch page"),
+            shortcut_line("↑ / ↓", "Move selection"),
+            shortcut_line("j / k", "Move selection"),
+            shortcut_line("PgUp/Dn", "Scroll details"),
+            Line::from(""),
+            section("Actions"),
+            shortcut_line(&app.key_connect.to_string(), "Connect"),
+            shortcut_line(&app.key_disconnect.to_string(), "Disconnect"),
+            shortcut_line(&app.key_refresh.to_string(), "Refresh / scan"),
+            shortcut_line(&app.key_filter.to_string(), "Filter list"),
+            shortcut_line(&app.key_sort.to_string(), "Sort list"),
+            shortcut_line(&app.key_quit.to_string(), "Quit"),
+        ];
+        navigation.push(Line::from(""));
+        navigation.push(shortcut_line(
+            &app.action_keys["history"].to_string(),
+            "Action history",
+        ));
+        navigation.push(shortcut_line(
+            &format!("{} / Esc", app.action_keys["help"]),
+            "Close help",
+        ));
+        let device_actions = vec![
+            section("Wi-Fi"),
+            shortcut_line(&app.action_keys["forget"].to_string(), "Forget profile"),
+            shortcut_line(&app.action_keys["rename"].to_string(), "Rename profile"),
+            shortcut_line(&app.action_keys["password"].to_string(), "Change password"),
+            shortcut_line(
+                &app.action_keys["secure_profile"].to_string(),
+                "Enable WPA2 security",
+            ),
+            shortcut_line(
+                &app.action_keys["show_password"].to_string(),
+                "Show saved password",
+            ),
+            shortcut_line(
+                &app.action_keys["speed_test"].to_string(),
+                "Test latency/up/down",
+            ),
+            shortcut_line(
+                &app.action_keys["hotspot"].to_string(),
+                "Start/stop hotspot",
+            ),
+            shortcut_line(
+                &app.action_keys["save_profile"].to_string(),
+                "Save nearby network",
+            ),
+            shortcut_line(
+                &app.action_keys["hidden"].to_string(),
+                "Join hidden network",
+            ),
+            shortcut_line(
+                &format!(
+                    "{} / {}",
+                    app.action_keys["autoconnect"], app.action_keys["wifi_radio"]
+                ),
+                "Auto-connect / Wi-Fi",
+            ),
+            shortcut_line(&app.action_keys["airplane"].to_string(), "Airplane mode"),
+            shortcut_line(
+                &app.action_keys["copy_address"].to_string(),
+                "Copy selected address",
+            ),
+            section("Bluetooth"),
+            shortcut_line(
+                &format!("{} / {}", app.action_keys["pair"], app.action_keys["trust"]),
+                "Pair / trust",
+            ),
+            shortcut_line(
+                &format!(
+                    "{} / {}",
+                    app.action_keys["forget"], app.action_keys["bluetooth_scan"]
+                ),
+                "Unpair / scan",
+            ),
+            section("VPN"),
+            shortcut_line(
+                &format!(
+                    "{} / {}",
+                    app.action_keys["vpn_add"], app.action_keys["forget"]
+                ),
+                "Add / delete profile",
+            ),
+            shortcut_line(
+                &app.action_keys["vpn_import"].to_string(),
+                "Import VPN config",
+            ),
+            shortcut_line(&app.action_keys["rename"].to_string(), "Rename profile"),
+        ];
+        frame.render_widget(
+            Paragraph::new(navigation).wrap(Wrap { trim: true }),
+            columns[0],
+        );
+        frame.render_widget(
+            Paragraph::new(device_actions).wrap(Wrap { trim: true }),
+            columns[1],
+        );
+    }
 }
 
 fn footer_lines(app: &App, width: u16) -> Vec<Line<'static>> {
-    let common = format!(
-        "{} connect · {} disconnect",
-        app.key_connect, app.key_disconnect
-    );
-    let scan_filter = format!(
-        "{} scan · {} filter · {} sort · {} quit",
-        app.key_refresh, app.key_filter, app.key_sort, app.key_quit
-    );
-    let specific = match app.page {
+    let mut actions = vec![
+        (format!("[{}] Connect", app.key_connect), true),
+        (format!("[{}] Disconnect", app.key_disconnect), true),
+        (format!("[{}] Scan", app.key_refresh), true),
+        (format!("[{}] Filter", app.key_filter), false),
+        (format!("[{}] Sort", app.key_sort), false),
+        (format!("[{}] Quit", app.key_quit), false),
+    ];
+    match app.page {
         Page::Wifi => {
-            "f forget · n rename · w password · a auto · W radio · A airplane · h hidden · H history"
+            let hotspot_running = app
+                .networks
+                .iter()
+                .any(|network| network.active && network.security == "Hotspot");
+            actions.extend([
+                (format!("[{}] Forget", app.action_keys["forget"]), false),
+                (format!("[{}] Password", app.action_keys["password"]), false),
+                (
+                    format!("[{}] WPA2", app.action_keys["secure_profile"]),
+                    false,
+                ),
+                (format!("[{}] Speed", app.action_keys["speed_test"]), false),
+                (
+                    format!(
+                        "[{}] {} hotspot",
+                        app.action_keys["hotspot"],
+                        if hotspot_running { "Stop" } else { "Start" }
+                    ),
+                    false,
+                ),
+                (
+                    format!("[{}] Copy address", app.action_keys["copy_address"]),
+                    false,
+                ),
+                (format!("[{}] Help", app.action_keys["help"]), false),
+            ]);
         }
-        Page::Bluetooth => {
-            if app.bluetooth_scanning {
-                "S stop scan · p pair · t trust · f remove · B radio · A plane · H history"
-            } else {
-                "S scan on · p pair · t trust · f remove · B radio · A plane · H history"
-            }
-        }
-    };
-    let mut lines = if width >= 100 {
-        vec![
-            Line::from("↑↓ move · PgUp/PgDn details · ".to_owned() + &common),
-            Line::from(scan_filter),
-            Line::from(specific),
-        ]
-    } else if width >= 70 {
-        let compact_specific = match app.page {
-            Page::Wifi => "f forget · n rename · w pass · a auto · W radio · A plane",
-            Page::Bluetooth => "S scan · p pair · t trust · f remove · B radio · A plane",
-        };
-        vec![
-            Line::from("↑↓ move · ".to_owned() + &common),
-            Line::from(scan_filter),
-            Line::from(compact_specific),
-        ]
-    } else if width >= 50 {
-        let device_actions = match app.page {
-            Page::Wifi => "n rename · w pass · a auto · W radio · A plane",
-            Page::Bluetooth => "S scan · p pair · t trust · B radio · A plane",
-        };
-        vec![
-            Line::from(format!(
-                "↑↓ move · {} connect · {} disconnect · {} scan",
-                app.key_connect, app.key_disconnect, app.key_refresh
-            )),
-            Line::from(format!(
-                "{} filter · {} sort · {} quit · f forget",
-                app.key_filter, app.key_sort, app.key_quit
-            )),
-            Line::from(device_actions),
-        ]
-    } else {
-        let compact = match app.page {
-            Page::Wifi => "f forget · W radio · A plane",
-            Page::Bluetooth => "S scan · p pair · t trust",
-        };
-        vec![
-            Line::from("↑↓ move · c connect · d disconnect"),
-            Line::from("r scan · / filter · q quit"),
-            Line::from(compact),
-        ]
-    };
-    let max_status = width.saturating_sub(5) as usize;
-    let status: String = app.message.chars().take(max_status).collect();
-    lines.push(Line::from(Span::styled(
-        format!(
-            "{status}{}",
-            if app.message.chars().count() > max_status {
-                "…"
-            } else {
-                ""
-            }
-        ),
-        if app.monochrome {
-            Style::default().bold()
+        Page::Bluetooth => actions.extend([
+            (format!("[{}] Pair", app.action_keys["pair"]), false),
+            (format!("[{}] Trust", app.action_keys["trust"]), false),
+            (format!("[{}] Remove", app.action_keys["forget"]), false),
+            (
+                format!("[{}] Copy address", app.action_keys["copy_address"]),
+                false,
+            ),
+            (format!("[{}] Help", app.action_keys["help"]), false),
+        ]),
+        Page::Vpn => actions.extend([
+            (format!("[{}] Delete", app.action_keys["forget"]), false),
+            (format!("[{}] Add VPN", app.action_keys["vpn_add"]), false),
+            (format!("[{}] Import", app.action_keys["vpn_import"]), false),
+            (format!("[{}] Rename", app.action_keys["rename"]), false),
+            (format!("[{}] Help", app.action_keys["help"]), false),
+        ]),
+    }
+    let max_actions = width.saturating_sub(4) as usize;
+    let mut action_bar = String::new();
+    for (action, required) in actions {
+        let candidate = if action_bar.is_empty() {
+            action.clone()
         } else {
-            Style::default().fg(Color::Cyan)
-        },
-    )));
-    lines
+            format!("  │  {action}")
+        };
+        if action_bar.chars().count() + candidate.chars().count() <= max_actions {
+            action_bar.push_str(&candidate);
+        } else if required {
+            continue;
+        }
+    }
+    let max_status = width.saturating_sub(13) as usize;
+    let status: String = app.message.chars().take(max_status).collect();
+    let status = format!(
+        "{status}{}",
+        if app.message.chars().count() > max_status {
+            "…"
+        } else {
+            ""
+        }
+    );
+    vec![
+        Line::from(Span::styled(action_bar, Style::default().fg(Color::Gray))),
+        Line::from(vec![
+            Span::styled(
+                if app.is_busy() {
+                    "RUNNING  "
+                } else {
+                    "STATUS  "
+                },
+                Style::default()
+                    .fg(if app.is_busy() {
+                        Color::Yellow
+                    } else {
+                        Color::DarkGray
+                    })
+                    .bold(),
+            ),
+            Span::styled(
+                status,
+                if app.monochrome {
+                    Style::default().bold()
+                } else {
+                    Style::default().fg(Color::Cyan)
+                },
+            ),
+        ]),
+    ]
+}
+
+fn shortcut_line(key: &str, description: &str) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(
+            format!("{key:<9}"),
+            Style::default().fg(Color::Yellow).bold(),
+        ),
+        Span::raw(description.to_owned()),
+    ])
 }
 
 fn centered(w: u16, h: u16, r: Rect) -> Rect {

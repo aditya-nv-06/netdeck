@@ -15,7 +15,8 @@ use ratatui::prelude::{CrosstermBackend, Terminal};
 use std::{io, time::Duration};
 use ui::ui;
 
-fn main() -> Result<()> {
+#[tokio::main]
+async fn main() -> Result<()> {
     let mut app = App::new();
     app.refresh(false);
     enable_raw_mode()?;
@@ -28,7 +29,7 @@ fn main() -> Result<()> {
             app.receive();
             app.tick();
             terminal.draw(|f| ui(f, &app))?;
-            if event::poll(Duration::from_millis(200))?
+            if event::poll(Duration::from_millis(16))?
                 && let Event::Key(key) = event::read()?
             {
                 if key.kind != KeyEventKind::Press {
@@ -40,6 +41,7 @@ fn main() -> Result<()> {
                             app.input = None;
                             app.input_for = None;
                             app.input_action = None;
+                            app.wizard = None;
                         }
                         KeyCode::Enter => {
                             let value = app.input.take().unwrap_or_default();
@@ -58,6 +60,12 @@ fn main() -> Result<()> {
                         }
                         continue;
                     }
+                    if app.help_open {
+                        if matches!(key.code, KeyCode::Esc | KeyCode::Char('?')) {
+                            app.help_open = false;
+                        }
+                        continue;
+                    }
                     if app.confirm.is_some() {
                         match key.code {
                             KeyCode::Char('y') | KeyCode::Enter => app.confirm_action(true),
@@ -69,10 +77,10 @@ fn main() -> Result<()> {
                     match key.code {
                         KeyCode::Char(c) if c == app.key_quit => app.should_quit = true,
                         KeyCode::Tab => {
-                            app.page = if app.page == Page::Wifi {
-                                Page::Bluetooth
-                            } else {
-                                Page::Wifi
+                            app.page = match app.page {
+                                Page::Wifi => Page::Bluetooth,
+                                Page::Bluetooth => Page::Vpn,
+                                Page::Vpn => Page::Wifi,
                             };
                             app.selected = 0;
                             app.details_scroll = 0;
@@ -106,18 +114,36 @@ fn main() -> Result<()> {
                         }
                         KeyCode::Char(c) if c == app.key_connect => app.action('c'),
                         KeyCode::Char(c) if c == app.key_disconnect => app.action('d'),
-                        KeyCode::Char('f') => app.action('f'),
-                        KeyCode::Char('p') => app.action('p'),
-                        KeyCode::Char('n') => app.action('n'),
-                        KeyCode::Char('w') => app.action('w'),
-                        KeyCode::Char('a') => app.action('a'),
-                        KeyCode::Char('t') => app.action('t'),
-                        KeyCode::Char('W') => app.action('W'),
-                        KeyCode::Char('B') => app.action('B'),
-                        KeyCode::Char('A') => app.action('A'),
-                        KeyCode::Char('S') => app.action('S'),
-                        KeyCode::Char('h') => app.action('h'),
-                        KeyCode::Char('H') => app.action('H'),
+                        KeyCode::Char(c) if c == app.action_keys["forget"] => app.action('f'),
+                        KeyCode::Char(c) if c == app.action_keys["pair"] => app.action('p'),
+                        KeyCode::Char(c) if c == app.action_keys["rename"] => app.action('n'),
+                        KeyCode::Char(c) if c == app.action_keys["password"] => app.action('w'),
+                        KeyCode::Char(c) if c == app.action_keys["secure_profile"] => {
+                            app.action('g')
+                        }
+                        KeyCode::Char(c) if c == app.action_keys["autoconnect"] => app.action('a'),
+                        KeyCode::Char(c) if c == app.action_keys["trust"] => app.action('t'),
+                        KeyCode::Char(c) if c == app.action_keys["wifi_radio"] => app.action('W'),
+                        KeyCode::Char(c) if c == app.action_keys["bluetooth_radio"] => {
+                            app.action('B')
+                        }
+                        KeyCode::Char(c) if c == app.action_keys["airplane"] => app.action('A'),
+                        KeyCode::Char(c) if c == app.action_keys["bluetooth_scan"] => {
+                            app.action('S')
+                        }
+                        KeyCode::Char(c) if c == app.action_keys["hidden"] => app.action('h'),
+                        KeyCode::Char(c) if c == app.action_keys["history"] => app.action('H'),
+                        KeyCode::Char(c) if c == app.action_keys["help"] => app.action('?'),
+                        KeyCode::Char(c) if c == app.action_keys["save_profile"] => app.action('P'),
+                        KeyCode::Char(c) if c == app.action_keys["hotspot"] => app.action('o'),
+                        KeyCode::Char(c) if c == app.action_keys["show_password"] => {
+                            app.action('v')
+                        }
+                        KeyCode::Char(c) if c == app.action_keys["speed_test"] => app.action('e'),
+                        KeyCode::Char(c) if c == app.action_keys["copy_address"] => app.action('y'),
+                        KeyCode::Char(c) if c == app.action_keys["vpn_add"] => app.action('V'),
+                        KeyCode::Char(c) if c == app.action_keys["vpn_import"] => app.action('I'),
+                        KeyCode::Char('V') => app.action('V'),
                         _ => {}
                     }
                 }

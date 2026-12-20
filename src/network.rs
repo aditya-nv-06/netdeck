@@ -84,7 +84,7 @@ pub fn wifi_list(scan: bool) -> Result<Vec<Network>> {
         "nmcli",
         "-t",
         "-f",
-        "NAME,TYPE,802-11-wireless.ssid,connection.autoconnect",
+        "NAME,TYPE,802-11-wireless.ssid,connection.autoconnect,802-11-wireless.mode",
         "connection",
         "show",
     ])
@@ -99,7 +99,7 @@ pub fn wifi_list(scan: bool) -> Result<Vec<Network>> {
         "--active",
     ])
     .unwrap_or_default();
-    let saved: Vec<(String, String, bool)> = known
+    let saved: Vec<(String, String, bool, bool)> = known
         .lines()
         .filter_map(|l| {
             let f = fields(l);
@@ -108,6 +108,7 @@ pub fn wifi_list(scan: bool) -> Result<Vec<Network>> {
                     f.first()?.clone(),
                     f.get(2)?.clone(),
                     f.get(3).is_some_and(|v| v == "yes"),
+                    f.get(4).is_some_and(|v| v == "ap"),
                 ))
             } else {
                 None
@@ -120,8 +121,10 @@ pub fn wifi_list(scan: bool) -> Result<Vec<Network>> {
         if f.len() < 8 || f[1].is_empty() {
             continue;
         }
-        let profiles: Vec<&(String, String, bool)> =
-            saved.iter().filter(|(_, ssid, _)| ssid == &f[1]).collect();
+        let profiles: Vec<&(String, String, bool, bool)> = saved
+            .iter()
+            .filter(|(_, ssid, _, _)| ssid == &f[1])
+            .collect();
         let rows = if profiles.is_empty() {
             vec![None]
         } else {
@@ -135,7 +138,7 @@ pub fn wifi_list(scan: bool) -> Result<Vec<Network>> {
                     .any(|line| fields(line).first() == Some(pid))
             });
             let adapter = std::env::var("NETDECK_WIFI_DEVICE").unwrap_or_default();
-            let duplicate = saved.iter().filter(|(_, ssid, _)| ssid == &f[1]).count() > 1;
+            let duplicate = saved.iter().filter(|(_, ssid, _, _)| ssid == &f[1]).count() > 1;
             let display = match profile {
                 Some(profile) if duplicate => format!("{} ({})", f[1], profile.0),
                 _ => f[1].clone(),
@@ -149,7 +152,11 @@ pub fn wifi_list(scan: bool) -> Result<Vec<Network>> {
                 frequency: f[4].clone(),
                 rate: f[5].clone(),
                 signal: f[6].clone(),
-                security: f[7].clone(),
+                security: if profile.is_some_and(|p| p.3) {
+                    "Hotspot".into()
+                } else {
+                    f[7].clone()
+                },
                 active: active_profile
                     || (f[0] == "*"
                         && (profile.is_none()
@@ -170,11 +177,11 @@ pub fn wifi_list(scan: bool) -> Result<Vec<Network>> {
             });
         }
     }
-    for (id, ssid, autoconnect) in &saved {
+    for (id, ssid, autoconnect, is_hotspot) in &saved {
         if !list.iter().any(|n| n.profile.as_ref() == Some(id)) {
             let display = if saved
                 .iter()
-                .filter(|(_, saved_ssid, _)| saved_ssid == ssid)
+                .filter(|(_, saved_ssid, _, _)| saved_ssid == ssid)
                 .count()
                 > 1
             {
@@ -188,7 +195,11 @@ pub fn wifi_list(scan: bool) -> Result<Vec<Network>> {
                 adapter: std::env::var("NETDECK_WIFI_DEVICE").unwrap_or_default(),
                 address: "Not in range".into(),
                 signal: "0".into(),
-                security: "Saved profile".into(),
+                security: if *is_hotspot {
+                    "Hotspot".into()
+                } else {
+                    "Saved profile".into()
+                },
                 channel: "—".into(),
                 rate: "—".into(),
                 frequency: "—".into(),
@@ -267,6 +278,232 @@ pub fn wifi_list(scan: bool) -> Result<Vec<Network>> {
         }
     }
     Ok(list)
+}
+
+pub fn vpn_list() -> Result<Vec<Network>> {
+    let known = run(&["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"])?;
+    let active = run(&[
+        "nmcli",
+        "-t",
+        "-f",
+        "NAME",
+        "connection",
+        "show",
+        "--active",
+    ])
+    .unwrap_or_default();
+    Ok(known
+        .lines()
+        .filter_map(|line| {
+            let f = fields(line);
+            (f.get(1)
+                .is_some_and(|kind| kind == "vpn" || kind == "wireguard"))
+            .then(|| Network {
+                name: f[0].clone(),
+                ssid: String::new(),
+                adapter: String::new(),
+                address: "NetworkManager VPN".into(),
+                signal: "—".into(),
+                security: f[1].clone(),
+                channel: "—".into(),
+                rate: "—".into(),
+                frequency: "—".into(),
+                ipv4: String::new(),
+                gateway: String::new(),
+                dns: String::new(),
+                rssi: None,
+                battery: None,
+                trusted: false,
+                autoconnect: false,
+                active: active.lines().any(|l| fields(l).first() == Some(&f[0])),
+                saved: true,
+                profile: Some(f[0].clone()),
+            })
+        })
+        .collect())
+}
+
+pub fn hotspot_profile(active_only: bool) -> Result<Option<String>> {
+    let args = if active_only {
+        vec![
+            "nmcli",
+            "-t",
+            "-f",
+            "NAME,TYPE,802-11-wireless.mode",
+            "connection",
+            "show",
+            "--active",
+        ]
+    } else {
+        vec![
+            "nmcli",
+            "-t",
+            "-f",
+            "NAME,TYPE,802-11-wireless.mode",
+            "connection",
+            "show",
+        ]
+    };
+    Ok(run(&args)?.lines().find_map(|line| {
+        let f = fields(line);
+        (f.get(1).is_some_and(|kind| kind == "802-11-wireless")
+            && f.get(2).is_some_and(|mode| mode == "ap"))
+        .then(|| f[0].clone())
+    }))
+}
+
+pub fn import_vpn_args(kind: &str, path: &str) -> Result<Vec<String>> {
+    let import_type = match kind.trim().to_ascii_lowercase().as_str() {
+        "openvpn" => "openvpn",
+        "wireguard" => "wireguard",
+        _ => anyhow::bail!("Choose openvpn or wireguard"),
+    };
+    Ok(vec![
+        "nmcli".into(),
+        "connection".into(),
+        "import".into(),
+        "type".into(),
+        import_type.into(),
+        "file".into(),
+        path.into(),
+    ])
+}
+
+pub fn copy_address(address: &str) -> Result<()> {
+    for (program, args) in [
+        ("wl-copy", vec![]),
+        ("xclip", vec!["-selection", "clipboard"]),
+        ("xsel", vec!["--clipboard", "--input"]),
+    ] {
+        if Command::new(program).arg("--version").output().is_ok() {
+            let mut child = Command::new(program)
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()?;
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin.write_all(address.as_bytes())?;
+            }
+            let output = child.wait_with_output()?;
+            if output.status.success() {
+                return Ok(());
+            }
+            anyhow::bail!(
+                "{program}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+    }
+    anyhow::bail!("Clipboard utility not found (install wl-copy, xclip, or xsel)")
+}
+
+pub fn wifi_password(profile: &str) -> Result<String> {
+    let value = run(&[
+        "nmcli",
+        "--show-secrets",
+        "-g",
+        "802-11-wireless-security.psk",
+        "connection",
+        "show",
+        "id",
+        profile,
+    ])?;
+    let value = value.trim();
+    if value.is_empty() {
+        anyhow::bail!("No saved password for this profile")
+    }
+    Ok(value.to_owned())
+}
+
+pub fn wifi_speed_test(interface: &str) -> Result<String> {
+    let latency = curl_measure(
+        interface,
+        "--write-out",
+        "%{time_starttransfer}",
+        "https://speed.cloudflare.com/__down?bytes=0",
+        None,
+    )?;
+    let download = curl_measure(
+        interface,
+        "--write-out",
+        "%{speed_download}",
+        "https://speed.cloudflare.com/__down?bytes=10000000",
+        None,
+    )?;
+    let upload_body = vec![b'x'; 1_000_000];
+    let upload = curl_measure(
+        interface,
+        "--write-out",
+        "%{speed_upload}",
+        "https://speed.cloudflare.com/__up",
+        Some(&upload_body),
+    )?;
+    let latency_ms = latency.parse::<f64>().context("Could not read latency")? * 1000.0;
+    let download_mbps = download
+        .parse::<f64>()
+        .context("Could not read download speed")?
+        * 8.0
+        / 1_000_000.0;
+    let upload_mbps = upload
+        .parse::<f64>()
+        .context("Could not read upload speed")?
+        * 8.0
+        / 1_000_000.0;
+    Ok(format!(
+        "Latency {:.0} ms · Download {:.1} Mbps · Upload {:.1} Mbps",
+        latency_ms, download_mbps, upload_mbps
+    ))
+}
+
+fn curl_measure(
+    interface: &str,
+    write_out: &str,
+    format: &str,
+    url: &str,
+    body: Option<&[u8]>,
+) -> Result<String> {
+    let mut command = Command::new("curl");
+    command.args([
+        "--fail",
+        "--silent",
+        "--show-error",
+        "--location",
+        "--max-time",
+        "35",
+        "--output",
+        "/dev/null",
+        write_out,
+        format,
+    ]);
+    if !interface.trim().is_empty() {
+        command.args(["--interface", interface]);
+    }
+    if body.is_some() {
+        command.args(["--request", "POST", "--data-binary", "@-"]);
+    }
+    let mut child = command
+        .arg(url)
+        .stdin(if body.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("Could not run curl. Install curl to use the Wi-Fi speed test.")?;
+    if let (Some(payload), Some(mut stdin)) = (body, child.stdin.take()) {
+        stdin.write_all(payload)?;
+    }
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        anyhow::bail!(
+            "Speed test failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
 pub fn bluetooth_list(scan: bool) -> Result<Vec<Network>> {
@@ -411,6 +648,18 @@ pub fn update_wifi_profile_password(profile: &str, secret: &str) -> Result<Strin
         "modify",
         "id",
         &staged,
+        "wifi-sec.key-mgmt",
+        "wpa-psk",
+    ]) {
+        let _ = run(&["nmcli", "connection", "delete", "id", &staged]);
+        return Err(error);
+    }
+    if let Err(error) = run(&[
+        "nmcli",
+        "connection",
+        "modify",
+        "id",
+        &staged,
         "wifi-sec.psk",
         "",
     ]) {
@@ -545,6 +794,27 @@ pub fn action_args(page: Page, key: char, n: &Network) -> Option<Vec<String>> {
             vec!["bluetoothctl".into(), "remove".into(), n.address.clone()]
         }
         (Page::Bluetooth, 'p') => vec!["bluetoothctl".into(), "pair".into(), n.address.clone()],
+        (Page::Vpn, 'c') => vec![
+            "nmcli".into(),
+            "connection".into(),
+            "up".into(),
+            "id".into(),
+            n.profile.as_deref().unwrap_or(&n.name).into(),
+        ],
+        (Page::Vpn, 'd') => vec![
+            "nmcli".into(),
+            "connection".into(),
+            "down".into(),
+            "id".into(),
+            n.profile.as_deref().unwrap_or(&n.name).into(),
+        ],
+        (Page::Vpn, 'f') if n.saved => vec![
+            "nmcli".into(),
+            "connection".into(),
+            "delete".into(),
+            "id".into(),
+            n.profile.as_deref().unwrap_or(&n.name).into(),
+        ],
         _ => return None,
     };
     Some(std::mem::take(&mut a))
