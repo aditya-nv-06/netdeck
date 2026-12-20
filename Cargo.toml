@@ -1,0 +1,21 @@
+[package]
+name = "netdeck"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "NetDeck, a Ratatui app for managing NetworkManager Wi-Fi and Bluetooth connections"
+license = "Apache-2.0"
+license-file = "LICENSE"
+readme = "README.md"
+default-run = "netdeck"
+keywords = ["network-manager", "wifi", "bluetooth", "tui", "ratatui"]
+categories = ["command-line-utilities", "network-programming"]
+
+[[bin]]
+name = "netdeck"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+crossterm = "0.28"
+ratatui = "0.29"

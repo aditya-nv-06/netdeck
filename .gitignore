@@ -1,0 +1,15 @@
+# Rust build artifacts
+/target/
+
+# Local environment overrides
+.env
+.env.*
+!.env.example
+
+# Editor and operating system files
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
