@@ -1,12 +1,13 @@
 [package]
 name = "netdeck"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2024"
 rust-version = "1.85"
-description = "NetDeck, a Ratatui app for managing NetworkManager Wi-Fi and Bluetooth connections"
+description = "NetDeck, a Ratatui app for managing NetworkManager Wi-Fi, VPN, and Bluetooth connections"
 license = "Apache-2.0"
-license-file = "LICENSE"
 readme = "README.md"
+repository = "https://github.com/aditya-nv-06/netdeck"
+homepage = "https://github.com/aditya-nv-06/netdeck"
 default-run = "netdeck"
 keywords = ["network-manager", "wifi", "bluetooth", "tui", "ratatui"]
 categories = ["command-line-utilities", "network-programming"]
