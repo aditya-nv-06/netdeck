@@ -64,35 +64,30 @@ jobs:
         if: steps.release.outputs.publish == 'true'
         run: cargo package --locked
 
-      - name: Check whether version is already on crates.io
-        if: steps.release.outputs.publish == 'true'
-        id: registry
-        env:
-          RELEASE_VERSION: ${{ steps.release.outputs.version }}
-        run: |
-          status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
-            --header 'User-Agent: netdeck-release-workflow (https://github.com/aditya-nv-06/netdeck)' \
-            "https://crates.io/api/v1/crates/netdeck/${RELEASE_VERSION}")"
-          if [[ "$status" == "200" ]]; then
-            echo "published=true" >> "$GITHUB_OUTPUT"
-            echo "netdeck ${RELEASE_VERSION} already exists on crates.io; skipping upload."
-          elif [[ "$status" == "404" ]]; then
-            echo "published=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "Unexpected crates.io API response: HTTP ${status}" >&2
-            exit 1
-          fi
-
       - name: Authenticate with crates.io
-        if: steps.release.outputs.publish == 'true' && steps.registry.outputs.published == 'false'
+        if: steps.release.outputs.publish == 'true'
         uses: rust-lang/crates-io-auth-action@v1
         id: auth
 
       - name: Publish
-        if: steps.release.outputs.publish == 'true' && steps.registry.outputs.published == 'false'
-        run: cargo publish --locked
+        if: steps.release.outputs.publish == 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        shell: bash
+        run: |
+          set +e
+          output="$(cargo publish --locked 2>&1)"
+          result=$?
+          set -e
+          printf '%s\n' "$output"
+          if [[ "$result" -eq 0 ]]; then
+            exit 0
+          fi
+          if grep -Fq 'already exists on crates.io index' <<< "$output"; then
+            echo "This version is already published; continuing with the GitHub Release."
+            exit 0
+          fi
+          exit "$result"
 
       - name: Create GitHub Release
         if: steps.release.outputs.publish == 'true'
